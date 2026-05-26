@@ -30,6 +30,10 @@ const upload = multer({
   }
 });
 
+app.get("/api/health", (req, res) => {
+  res.json({ ok: true });
+});
+
 app.post("/api/workbooks/append", upload.single("file"), async (req, res, next) => {
   try {
     if (!req.file) {

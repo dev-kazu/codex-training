@@ -9,6 +9,8 @@ const initialRecord = Object.fromEntries(
   ])
 );
 
+const appendEndpoint = "/api/workbooks/append";
+
 function getResponseFileName(response, fallbackName) {
   const disposition = response.headers.get("content-disposition") ?? "";
   const encodedMatch = disposition.match(/filename\*=UTF-8''([^;]+)/i);
@@ -17,6 +19,37 @@ function getResponseFileName(response, fallbackName) {
   }
 
   return fallbackName.replace(/\.xlsx$/i, "_updated.xlsx");
+}
+
+function getConnectionErrorMessage() {
+  if (window.location.protocol === "file:") {
+    return "HTMLファイルを直接開いているため、APIに接続できません。npm run dev を起動して http://localhost:5173/ から開いてください。";
+  }
+
+  if (window.location.port === "5173") {
+    return "APIサーバーに接続できません。npm run dev を起動し直し、api 側のエラーが出ていないか確認してください。";
+  }
+
+  return "APIサーバーに接続できません。npm run build の後は npm start で起動したURLから開いてください。";
+}
+
+async function getErrorMessage(response) {
+  const contentType = response.headers.get("content-type") ?? "";
+
+  if (contentType.includes("application/json")) {
+    const payload = await response.json().catch(() => null);
+    return payload?.error ?? "Excelファイルを更新できませんでした。";
+  }
+
+  if ([500, 502, 503, 504].includes(response.status)) {
+    return "APIサーバーが応答しません。npm run dev を起動し直し、api 側のエラーを確認してください。";
+  }
+
+  if (response.status === 404) {
+    return "APIエンドポイントが見つかりません。フロントだけを起動していないか確認してください。";
+  }
+
+  return "Excelファイルを更新できませんでした。";
 }
 
 function App() {
@@ -53,14 +86,13 @@ function App() {
     formData.append("record", JSON.stringify(record));
 
     try {
-      const response = await fetch("/api/workbooks/append", {
+      const response = await fetch(appendEndpoint, {
         method: "POST",
         body: formData
       });
 
       if (!response.ok) {
-        const payload = await response.json().catch(() => null);
-        throw new Error(payload?.error ?? "Excelファイルを更新できませんでした。");
+        throw new Error(await getErrorMessage(response));
       }
 
       const blob = await response.blob();
@@ -76,9 +108,14 @@ function App() {
 
       setStatus({ type: "success", message: `${downloadName} を作成しました。` });
     } catch (error) {
+      const isNetworkError =
+        error instanceof TypeError && /fetch|network|load/i.test(error.message);
+
       setStatus({
         type: "error",
-        message: error.message || "処理中にエラーが発生しました。"
+        message: isNetworkError
+          ? getConnectionErrorMessage()
+          : error.message || "処理中にエラーが発生しました。"
       });
     } finally {
       setIsSubmitting(false);
